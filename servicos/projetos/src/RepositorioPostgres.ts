@@ -1,6 +1,6 @@
 import type { MembroDTO, ProjetoDTO } from '@cinebridge/comum';
 import type { Prisma, PrismaClient, Projeto } from '../generated/prisma/client';
-import type { FiltroProjetos, RepositorioProjetos } from './Repositorio';
+import type { FiltroProjetos, RepositorioProjetos, ResumoProjetos } from './Repositorio';
 
 type ClientePrisma = Pick<PrismaClient, 'projeto' | '$queryRaw'>;
 
@@ -17,6 +17,18 @@ export class RepositorioPostgres implements RepositorioProjetos {
   async listar(filtro: FiltroProjetos = {}): Promise<ProjetoDTO[]> {
     const registros = await this.prisma.projeto.findMany({ where: filtro, orderBy: { criadoEm: 'desc' } });
     return registros.map(paraDTO);
+  }
+
+  async resumir(): Promise<ResumoProjetos[]> {
+    const linhas = await this.prisma.$queryRaw<
+      { tipo: string; status: ResumoProjetos['status']; total: bigint; custoEstimado: number; custoEquipes: number }[]
+    >`
+      SELECT tipo, status::text AS status, count(*) AS total,
+             coalesce(sum("custoEstimado"), 0) AS "custoEstimado",
+             coalesce(sum((SELECT sum((m->>'precoMedio')::float8) FROM jsonb_array_elements(equipe) m)), 0) AS "custoEquipes"
+        FROM "Projeto"
+       GROUP BY tipo, status`;
+    return linhas.map((l) => ({ ...l, total: Number(l.total), custoEstimado: Number(l.custoEstimado), custoEquipes: Number(l.custoEquipes) }));
   }
 
   async salvar(projeto: ProjetoDTO): Promise<ProjetoDTO> {

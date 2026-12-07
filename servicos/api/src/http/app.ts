@@ -7,7 +7,7 @@ import {
   TRANSICAO_INVALIDA,
   type Verificacao,
 } from '@cinebridge/comum';
-import Fastify, { type FastifyError, type FastifyServerOptions } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { ArquivoNaoEncontradoError } from '../adaptadores/armazenamento/AdaptadorArmazenamento';
 import { descreverPilha } from '../decoradores/DecoradorRecomendacao';
 import { DECORADORES, PilhaInvalidaError } from '../decoradores/PoliticaDecoradores';
@@ -116,8 +116,14 @@ export interface DependenciasHttp {
 /** Respostas abaixo disso vão sem compressão. */
 const COMPRIMIR_A_PARTIR_DE = 1_024;
 
-export function construirApp({ sistema, fluxo, verificacoes = {} }: DependenciasHttp, opcoes: FastifyServerOptions = {}) {
+export function construirApp(
+  { sistema, fluxo, verificacoes = {} }: DependenciasHttp,
+  opcoes: FastifyServerOptions = {},
+  /** Métricas, traces e /metrics (observabilidade do pacote comum), antes das rotas. */
+  instrumentar?: (app: FastifyInstance) => void,
+) {
   const app = Fastify(opcoes);
+  instrumentar?.(app);
   // Gzip ou brotli na resposta, se o cliente aceitar (Accept-Encoding).
   app.register(compressao, { threshold: COMPRIMIR_A_PARTIR_DE });
   const tipos = sistema.catalogo().map((c) => c.tipo);

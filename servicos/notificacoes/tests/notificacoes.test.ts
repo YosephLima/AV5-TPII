@@ -146,3 +146,23 @@ describe('HTTP', () => {
     expect((await app.inject({ url: '/notificacoes?canal=sms' })).statusCode).toBe(400);
   });
 });
+
+describe('Expedicao: taxa de entrega', () => {
+  it('registra entregues e falhas por canal; a notificação que falhou continua guardada', async () => {
+    const caixa = new CaixaEmMemoria();
+    const resultados: string[] = [];
+    let sorteio = 0;
+    const expedicao = new Expedicao(caixa, () => undefined, {
+      probabilidadeFalha: 0.5,
+      sortear: () => [0.9, 0.1][sorteio++ % 2] as number,
+      registrar: (canal, resultado) => void resultados.push(`${canal}:${resultado}`),
+    });
+    const base = { tipoEvento: 'convite_enviado', origem: 'teste', projetoId: null, assunto: 'a', conteudo: 'c' };
+    await expedicao.expedir([
+      { ...base, eventoId: 'e1', canal: 'email', destinatario: 'x@exemplo.com' },
+      { ...base, eventoId: 'e1', canal: 'interna', destinatario: 'x@exemplo.com' },
+    ]);
+    expect(resultados).toEqual(['email:entregue', 'interna:falha']);
+    expect(await caixa.listar()).toHaveLength(2);
+  });
+});

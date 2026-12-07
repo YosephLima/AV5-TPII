@@ -10,3 +10,5 @@ export * from './contratos/recomendacao';
 export * from './dados/profissionais';
 export * from './saude';
 export * from './processo';
+export * from './contratos/governanca';
+export * from './observabilidade';

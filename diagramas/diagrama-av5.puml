@@ -1,0 +1,98 @@
+@startuml
+!theme plain
+skinparam component {
+  BackgroundColor White
+  BorderColor Black
+  ArrowColor Black
+}
+skinparam database {
+  BackgroundColor White
+  BorderColor Black
+}
+skinparam queue {
+  BackgroundColor White
+  BorderColor Black
+}
+title cinebridge AV5: diagrama de implantação (observabilidade e governança)
+
+actor "Produtor" as produtor
+actor "Operador" as operador
+
+node "Docker: rede cinebridge-net (bridge)" {
+
+  package "Plataforma (AV4)" {
+    component "cinebridge-api\n:3000" as api
+    component "cinebridge-profissionais\n:3001\n(+ réplicas)" as prof
+    component "cinebridge-projetos\n:3002\n(+ réplicas)" as proj
+    component "cinebridge-notificacoes\n:3003\n(+ réplicas)" as notif
+    database "4 x postgres:15-alpine\n(um banco por serviço)" as bancos
+  }
+
+  node "cinebridge-mq\nrabbitmq:3-management-alpine\nplugin rabbitmq_prometheus :15692" as mq {
+    queue "filas da AV4\n(consulta-*, eventos-*)" as filas
+    queue "exchange governanca.configuracao\n(fanout, uma fila exclusiva\npor instância)" as xgov
+  }
+
+  component "cinebridge-governanca\n:3004\n(regras, auditoria)" as gov
+
+  package "Observabilidade" {
+    component "cinebridge-prometheus\nprom/prometheus:v3.16.0\n:9090" as prom
+    component "cinebridge-alloy\ngrafana/alloy:v1.22.0\n:12345" as alloy
+    component "cinebridge-loki\ngrafana/loki:3.7.11\n:3100" as loki
+    component "cinebridge-jaeger\njaegertracing/jaeger:2.20.0\n:16686 interface, :4318 OTLP" as jaeger
+    component "cinebridge-grafana\ngrafana/grafana:13.2.7\n:3030" as grafana
+  }
+}
+
+component "API do Docker\n/var/run/docker.sock" as docker
+
+produtor --> api : HTTP
+operador --> grafana : 3 painéis
+operador ..> jaeger : busca por trace
+
+api --> filas : RPC e eventos\n(traceparent nos cabeçalhos)
+filas --> prof
+filas --> proj
+filas --> notif
+api --> bancos
+prof --> bancos
+proj --> bancos
+notif --> bancos
+
+prom --> api : coleta /metrics\n(DNS: todas as réplicas)
+prom --> prof
+prom --> proj
+prom --> notif
+prom --> gov
+prom --> mq : métricas de filas
+
+api ..> jaeger : spans OTLP/HTTP
+prof ..> jaeger
+proj ..> jaeger
+notif ..> jaeger
+
+alloy --> docker : lê a saída (json-file)\ndos containers marcados
+alloy --> loki : logs JSON\n(correlacao = id do trace)
+
+grafana --> prom
+grafana --> loki
+grafana --> jaeger
+
+gov --> prom : consulta PromQL\n(janelas sustentadas)
+gov --> xgov : estado desejado versionado\n(a cada ciclo)
+xgov --> api : estratégia, cache,\nnível de log, amostragem
+xgov --> prof
+xgov --> proj
+xgov --> notif
+gov --> docker : stats de CPU e memória,\ncria e remove réplicas
+gov --> loki : exclusão de logs antigos
+
+note bottom of gov
+  Regras (a cada 15 s):
+  1. p90 do recomendador > 2 s por 5 min: estratégia orcamento (volta após 15 min)
+  2. acerto do cache < 30%: dobra validade e capacidade; > 80%: reduz a validade
+  3. CPU > 70% do limite por 10 min: cria réplica; < 30% por 10 min: remove
+  4. volume de logs ou traces alto: nível warn, apaga logs antigos, reduz amostragem
+  Cada ação vai para a auditoria (arquivo, log e métrica).
+end note
+@enduml

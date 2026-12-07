@@ -2,7 +2,7 @@
   "name": "cinebridge",
   "version": "1.0.0",
   "private": true,
-  "description": "Plataforma cinebridge em microsserviços containerizados (AV4)",
+  "description": "Plataforma cinebridge em microsserviços, com observabilidade e governança autônoma (AV5)",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -12,13 +12,15 @@
     "servicos/api",
     "servicos/profissionais",
     "servicos/projetos",
-    "servicos/notificacoes"
+    "servicos/notificacoes",
+    "servicos/governanca"
   ],
   "scripts": {
     "postinstall": "npm run gerar --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "carga": "node scripts/carga.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

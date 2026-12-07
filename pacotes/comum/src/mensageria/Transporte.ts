@@ -8,6 +8,8 @@ export interface Propriedades {
   type?: string;
   /** Em milissegundos. Se ninguém consumir antes, a mensagem expira. */
   expiracao?: number;
+  /** Cabeçalhos livres. O rastreamento leva neles o `traceparent` de um serviço para o outro. */
+  headers?: Record<string, string>;
 }
 
 export interface MensagemRecebida {
@@ -41,6 +43,12 @@ export interface Transporte {
    * e ela vai para a fila de descartadas, em vez de voltar sem fim.
    */
   consumir(fila: string, tratar: Tratador, opcoes?: OpcoesConsumo): Promise<void>;
+  /**
+   * Difusão (exchange fanout): cada instância assina com uma fila exclusiva sua, ligada à exchange, e todas
+   * recebem cada mensagem. Numa fila comum, as réplicas de um serviço disputariam a mensagem e só uma a veria.
+   */
+  difundir(exchange: string, corpo: unknown, propriedades?: Propriedades): Promise<void>;
+  assinarDifusao(exchange: string, tratar: Tratador): Promise<void>;
   conectado(): boolean;
   fechar(): Promise<void>;
 }

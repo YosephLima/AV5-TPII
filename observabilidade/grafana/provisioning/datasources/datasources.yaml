@@ -1,0 +1,34 @@
+# Fontes de dados, criadas na partida do Grafana. Os uids fixos são os que os dashboards usam.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    url: http://cinebridge-prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
+
+  # Cada linha de log traz o id do trace (correlacao): o campo derivado vira um link para o trace no Jaeger.
+  - name: Loki
+    uid: loki
+    type: loki
+    url: http://cinebridge-loki:3100
+    jsonData:
+      derivedFields:
+        - name: Trace
+          matcherType: regex
+          matcherRegex: '"correlacao":"([0-9a-f]{32})"'
+          datasourceUid: jaeger
+          url: '$${__value.raw}'
+
+  # E do trace para os logs: "Logs for this span" busca no Loki as linhas com o mesmo id.
+  - name: Jaeger
+    uid: jaeger
+    type: jaeger
+    url: http://cinebridge-jaeger:16686
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        customQuery: true
+        query: '{projeto="cinebridge"} |= "$${__trace.traceId}"'

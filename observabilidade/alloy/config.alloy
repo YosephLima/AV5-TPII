@@ -1,0 +1,64 @@
+// Grafana Alloy: lê os logs que o Docker guarda de cada container (driver json-file) e os envia ao Loki.
+// Faz o papel do driver de logging do Loki sem exigir `docker plugin install` na máquina (docs/AV5.md).
+
+// Só os containers marcados no compose com o rótulo cinebridge.logs: os serviços, os bancos e o broker,
+// inclusive as réplicas que a governança cria (elas copiam os rótulos). A stack de observabilidade fica de
+// fora, para o Loki não indexar os próprios logs.
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["cinebridge.logs=true"]
+  }
+}
+
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "servico"
+  }
+  rule {
+    target_label = "projeto"
+    replacement  = "cinebridge"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
+// As linhas dos serviços são JSON (pino). O nível vira rótulo (filtro rápido no Grafana); o id do trace vai
+// como metadado estruturado, para ligar cada linha ao trace no Jaeger sem multiplicar as séries do Loki.
+loki.process "json" {
+  stage.json {
+    expressions = { nivel = "nivel", correlacao = "correlacao", timestamp = "timestamp" }
+  }
+  stage.timestamp {
+    source            = "timestamp"
+    format            = "RFC3339Nano"
+    action_on_failure = "skip"
+  }
+  stage.labels {
+    values = { nivel = "" }
+  }
+  stage.structured_metadata {
+    values = { correlacao = "" }
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://cinebridge-loki:3100/loki/api/v1/push"
+  }
+}

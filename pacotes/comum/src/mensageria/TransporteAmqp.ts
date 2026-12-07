@@ -81,9 +81,28 @@ export class TransporteAmqp implements Transporte {
   }
 
   enviar(fila: string, corpo: unknown, propriedades: Propriedades = {}): Promise<void> {
+    return this.publicarEm('', fila, corpo, propriedades);
+  }
+
+  async difundir(exchange: string, corpo: unknown, propriedades: Propriedades = {}): Promise<void> {
+    await this.canal.assertExchange(exchange, 'fanout', { durable: true });
+    await this.publicarEm(exchange, '', corpo, propriedades);
+  }
+
+  async assinarDifusao(exchange: string, tratar: Tratador): Promise<void> {
+    await this.canal.assertExchange(exchange, 'fanout', { durable: true });
+    const fila = await this.declararFilaExclusiva();
+    await this.canal.bindQueue(fila, exchange, '');
+    // Perder uma mensagem de difusão não custa nada: quem publica reenvia o estado periodicamente.
+    await this.consumir(fila, tratar, { semConfirmacao: true });
+  }
+
+  /** Exchange vazia é a padrão, que entrega direto na fila com o nome da routing key. */
+  private publicarEm(exchange: string, chave: string, corpo: unknown, propriedades: Propriedades): Promise<void> {
     return new Promise((resolver, rejeitar) => {
-      this.canal.sendToQueue(
-        fila,
+      this.canal.publish(
+        exchange,
+        chave,
         Buffer.from(JSON.stringify(corpo)),
         {
           persistent: true,
@@ -92,6 +111,7 @@ export class TransporteAmqp implements Transporte {
           replyTo: propriedades.replyTo,
           messageId: propriedades.messageId,
           type: propriedades.type,
+          headers: propriedades.headers,
           expiration: propriedades.expiracao === undefined ? undefined : String(propriedades.expiracao),
         },
         (erro) => (erro ? rejeitar(erro instanceof Error ? erro : new Error(String(erro))) : resolver()),
@@ -129,11 +149,22 @@ export class TransporteAmqp implements Transporte {
     try {
       const corpo: unknown = JSON.parse(mensagem.content.toString('utf8'));
       const { correlationId, replyTo, messageId, type } = mensagem.properties as Propriedades;
-      await tratar({ corpo, propriedades: { correlationId, replyTo, messageId, type } });
+      const headers = textos(mensagem.properties.headers);
+      await tratar({ corpo, propriedades: { correlationId, replyTo, messageId, type, headers } });
       if (!semConfirmacao) this.canal.ack(mensagem);
     } catch (erro) {
       this.log(`Mensagem da fila ${fila} recusada: ${erro instanceof Error ? erro.message : String(erro)}`);
       if (!semConfirmacao && this.ativo) this.canal.nack(mensagem, false, false);
     }
   }
+}
+
+/** O amqplib entrega os cabeçalhos com qualquer tipo; os nossos são sempre texto. */
+function textos(headers: Record<string, unknown> | undefined): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const resultado: Record<string, string> = {};
+  for (const [chave, valor] of Object.entries(headers)) {
+    if (valor !== undefined && valor !== null) resultado[chave] = Buffer.isBuffer(valor) ? valor.toString('utf8') : String(valor);
+  }
+  return resultado;
 }

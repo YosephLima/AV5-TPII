@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "cinebridge AV4",
+    "name": "cinebridge AV5",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -21,11 +21,23 @@
       "value": "http://localhost:3003"
     },
     {
+      "key": "governancaUrl",
+      "value": "http://localhost:3004"
+    },
+    {
+      "key": "jaegerUrl",
+      "value": "http://localhost:16686"
+    },
+    {
       "key": "projetoId",
       "value": ""
     },
     {
       "key": "papel",
+      "value": ""
+    },
+    {
+      "key": "traceId",
       "value": ""
     }
   ],
@@ -115,7 +127,8 @@
             "exec": [
               "const r = pm.response.json();",
               "pm.collectionVariables.set('projetoId', r.projetoId);",
-              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);"
+              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);",
+              "pm.collectionVariables.set('traceId', pm.response.headers.get('x-trace-id'));"
             ]
           }
         }
@@ -158,7 +171,8 @@
             "exec": [
               "const r = pm.response.json();",
               "pm.collectionVariables.set('projetoId', r.projetoId);",
-              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);"
+              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);",
+              "pm.collectionVariables.set('traceId', pm.response.headers.get('x-trace-id'));"
             ]
           }
         }
@@ -201,7 +215,8 @@
             "exec": [
               "const r = pm.response.json();",
               "pm.collectionVariables.set('projetoId', r.projetoId);",
-              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);"
+              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);",
+              "pm.collectionVariables.set('traceId', pm.response.headers.get('x-trace-id'));"
             ]
           }
         }
@@ -244,7 +259,8 @@
             "exec": [
               "const r = pm.response.json();",
               "pm.collectionVariables.set('projetoId', r.projetoId);",
-              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);"
+              "pm.collectionVariables.set('papel', r.equipe.membros[0].papel);",
+              "pm.collectionVariables.set('traceId', pm.response.headers.get('x-trace-id'));"
             ]
           }
         }
@@ -551,6 +567,189 @@
           "raw": "{{notificacoesUrl}}/health",
           "host": [
             "{{notificacoesUrl}}"
+          ],
+          "path": [
+            "health"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Observabilidade: métricas da api (formato Prometheus)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/metrics",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "metrics"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Observabilidade: trace da última recomendação no Jaeger",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{jaegerUrl}}/api/traces/{{traceId}}",
+          "host": [
+            "{{jaegerUrl}}"
+          ],
+          "path": [
+            "api",
+            "traces",
+            "{{traceId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "api: estratégia em vigor, cache e lentidão simulada",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/admin/estado",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "estado"
+          ]
+        }
+      }
+    },
+    {
+      "name": "api: ligar lentidão simulada de 2,5 s no recomendador principal",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/admin/simulacao",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "simulacao"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"atrasoMs\": 2500\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "api: desligar a lentidão simulada",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/admin/simulacao",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "admin",
+            "simulacao"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"atrasoMs\": 0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "cinebridge-governanca: estado desejado e últimas leituras",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{governancaUrl}}/estado",
+          "host": [
+            "{{governancaUrl}}"
+          ],
+          "path": [
+            "estado"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cinebridge-governanca: auditoria (últimas ações)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{governancaUrl}}/auditoria?limite=20",
+          "host": [
+            "{{governancaUrl}}"
+          ],
+          "path": [
+            "auditoria"
+          ],
+          "query": [
+            {
+              "key": "limite",
+              "value": "20"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cinebridge-governanca: rodar um ciclo agora",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{governancaUrl}}/ciclo",
+          "host": [
+            "{{governancaUrl}}"
+          ],
+          "path": [
+            "ciclo"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cinebridge-governanca: saúde (RabbitMQ e Docker)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{governancaUrl}}/health",
+          "host": [
+            "{{governancaUrl}}"
           ],
           "path": [
             "health"

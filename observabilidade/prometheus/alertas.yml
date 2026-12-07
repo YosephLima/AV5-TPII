@@ -1,0 +1,48 @@
+# Alertas avaliados pelo Prometheus. Aparecem em http://localhost:9090/alerts e no painel "Saúde Operacional".
+# Os mesmos limiares são as faixas vermelhas dos painéis.
+groups:
+  - name: cinebridge
+    rules:
+      - alert: ServicoFora
+        expr: up{job="cinebridge"} == 0
+        for: 1m
+        labels: { severity: critica }
+        annotations:
+          summary: "{{ $labels.servico }} ({{ $labels.instance }}) não responde ao Prometheus"
+
+      - alert: LatenciaAlta
+        expr: histogram_quantile(0.9, sum by (le, servico) (rate(http_requisicao_duracao_segundos_bucket{rota!~"/metrics|/health"}[5m]))) > 2
+        for: 5m
+        labels: { severity: critica }
+        annotations:
+          summary: "p90 de {{ $labels.servico }} acima de 2 s"
+
+      - alert: TaxaDeErrosAlta
+        expr: |
+          sum by (servico) (rate(http_requisicoes_total{status=~"5.."}[5m]))
+            / sum by (servico) (rate(http_requisicoes_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: critica }
+        annotations:
+          summary: "Mais de 5% de erros em {{ $labels.servico }}"
+
+      - alert: CpuAlta
+        expr: cinebridge_container_cpu_percentual > 90
+        for: 5m
+        labels: { severity: alerta }
+        annotations:
+          summary: "{{ $labels.container }} acima de 90% do limite de CPU"
+
+      - alert: FilaAcumulando
+        expr: sum by (queue) (rabbitmq_detailed_queue_messages_ready{queue!~"amq.gen-.*"}) > 100
+        for: 2m
+        labels: { severity: alerta }
+        annotations:
+          summary: "Fila {{ $labels.queue }} com mais de 100 mensagens esperando"
+
+      - alert: MensagensDescartadas
+        expr: sum by (queue) (rabbitmq_detailed_queue_messages_ready{queue=~".*\\.descartadas"}) > 0
+        for: 1m
+        labels: { severity: alerta }
+        annotations:
+          summary: "Mensagens na fila de descartadas {{ $labels.queue }}"

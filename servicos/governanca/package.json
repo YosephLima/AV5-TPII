@@ -1,0 +1,22 @@
+{
+  "name": "@cinebridge/governanca",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cinebridge-governanca: lê as métricas do Prometheus, aplica as regras e ajusta a plataforma (AV5)",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "dev": "tsx watch src/main.ts",
+    "container": "npm start",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cinebridge/comum": "1.0.0",
+    "dotenv": "18.0.8",
+    "fastify": "^5.12.7",
+    "pino": "10.4.0",
+    "prom-client": "15.1.3",
+    "tsx": "^4.23.15"
+  }
+}

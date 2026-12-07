@@ -8,6 +8,10 @@ import {
   type Transporte,
 } from './Transporte';
 
+interface Exchange {
+  filas: Set<string>;
+}
+
 interface Fila {
   pendentes: MensagemRecebida[];
   consumidor?: { tratar: Tratador; semConfirmacao: boolean };
@@ -20,6 +24,7 @@ interface Fila {
  */
 export class TransporteMemoria implements Transporte {
   private readonly filas = new Map<string, Fila>();
+  private readonly exchanges = new Map<string, Exchange>();
   private readonly emAndamento = new Set<Promise<void>>();
   private ativo = true;
 
@@ -39,7 +44,10 @@ export class TransporteMemoria implements Transporte {
     const destino = this.filas.get(fila);
     if (!destino) return;
     // A cópia via JSON imita a serialização da rede: quem recebe nunca compartilha objetos com quem enviou.
-    const mensagem = { corpo: JSON.parse(JSON.stringify(corpo)) as unknown, propriedades: { ...propriedades } };
+    const mensagem = {
+      corpo: JSON.parse(JSON.stringify(corpo)) as unknown,
+      propriedades: { ...propriedades, headers: propriedades.headers && { ...propriedades.headers } },
+    };
     destino.pendentes.push(mensagem);
     this.despachar(fila);
   }
@@ -49,6 +57,18 @@ export class TransporteMemoria implements Transporte {
     if (!destino) throw new Error(`Fila inexistente: ${fila}`);
     destino.consumidor = { tratar, semConfirmacao: opcoes.semConfirmacao ?? false };
     this.despachar(fila);
+  }
+
+  async difundir(exchange: string, corpo: unknown, propriedades: Propriedades = {}): Promise<void> {
+    for (const fila of this.exchanges.get(exchange)?.filas ?? []) await this.enviar(fila, corpo, propriedades);
+  }
+
+  async assinarDifusao(exchange: string, tratar: Tratador): Promise<void> {
+    const fila = await this.declararFilaExclusiva();
+    const destino = this.exchanges.get(exchange) ?? { filas: new Set<string>() };
+    destino.filas.add(fila);
+    this.exchanges.set(exchange, destino);
+    await this.consumir(fila, tratar, { semConfirmacao: true });
   }
 
   conectado(): boolean {

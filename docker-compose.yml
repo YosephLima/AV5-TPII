@@ -1,27 +1,50 @@
-# Plataforma cinebridge: 4 microsserviços, RabbitMQ e um PostgreSQL por serviço, na rede cinebridge-net.
+# Plataforma cinebridge: 4 microsserviços e a governança, RabbitMQ, um PostgreSQL por serviço e a stack de
+# observabilidade (Prometheus, Grafana, Loki com Alloy e Jaeger), todos na rede cinebridge-net.
 #   docker compose up -d --build
 #   docker compose logs -f
-# Painel do RabbitMQ: http://localhost:15672 (guest/guest)
+# Grafana: http://localhost:3030 (admin/admin) | Prometheus: http://localhost:9090 | Jaeger: http://localhost:16686
+# RabbitMQ: http://localhost:15672 (guest/guest) | Governança: http://localhost:3004/estado
 name: cinebridge
+
+# Driver de log json-file com rotação: cada container guarda no máximo 3 arquivos de 10 MB. É desta saída que o
+# Alloy lê os logs para o Loki.
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
 
 x-banco: &banco
   image: postgres:15-alpine
   restart: unless-stopped
   networks: [cinebridge-net]
+  logging: *logs
+  labels:
+    cinebridge.logs: "true"
   healthcheck:
     test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
     interval: 5s
     timeout: 3s
     retries: 10
 
+# Serviços da plataforma: logs coletados (rótulo cinebridge.logs) e limite de memória, que aparece no painel.
 x-servico: &servico
   restart: unless-stopped
   networks: [cinebridge-net]
+  logging: *logs
+  labels:
+    cinebridge.logs: "true"
+  mem_limit: 512m
 
 # Cada serviço só sobe com o seu banco e o broker saudáveis.
 x-dependencias: &dependencias
   cinebridge-mq:
     condition: service_healthy
+
+x-observabilidade: &observabilidade
+  restart: unless-stopped
+  networks: [cinebridge-net]
+  logging: *logs
 
 services:
   cinebridge-mq:
@@ -31,11 +54,16 @@ services:
     hostname: cinebridge-mq
     restart: unless-stopped
     networks: [cinebridge-net]
+    logging: *logs
+    labels:
+      cinebridge.logs: "true"
     ports:
       - "5672:5672"
       - "15672:15672"
     volumes:
       - mq-dados:/var/lib/rabbitmq
+      # Plugin rabbitmq_prometheus: métricas do broker e de cada fila na porta 15692, para o Prometheus.
+      - ./observabilidade/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -71,12 +99,15 @@ services:
     ports: ["5435:5432"]
     volumes: [notificacoes-dados:/var/lib/postgresql/data]
 
+  # Os três consumidores de fila têm limite de CPU: a governança mede o uso em relação a ele e sobe réplicas
+  # quando passa de 70% por 10 minutos.
   cinebridge-profissionais:
     <<: *servico
     build: { context: ., dockerfile: servicos/profissionais/Dockerfile }
-    image: cinebridge/profissionais:1.0.0
+    image: cinebridge/profissionais:2.0.0
     container_name: cinebridge-profissionais
     env_file: servicos/profissionais/.env
+    cpus: 0.5
     ports: ["3001:3001"]
     depends_on:
       <<: *dependencias
@@ -91,9 +122,10 @@ services:
   cinebridge-projetos:
     <<: *servico
     build: { context: ., dockerfile: servicos/projetos/Dockerfile }
-    image: cinebridge/projetos:1.0.0
+    image: cinebridge/projetos:2.0.0
     container_name: cinebridge-projetos
     env_file: servicos/projetos/.env
+    cpus: 0.5
     ports: ["3002:3002"]
     depends_on:
       <<: *dependencias
@@ -108,9 +140,10 @@ services:
   cinebridge-notificacoes:
     <<: *servico
     build: { context: ., dockerfile: servicos/notificacoes/Dockerfile }
-    image: cinebridge/notificacoes:1.0.0
+    image: cinebridge/notificacoes:2.0.0
     container_name: cinebridge-notificacoes
     env_file: servicos/notificacoes/.env
+    cpus: 0.5
     ports: ["3003:3003"]
     depends_on:
       <<: *dependencias
@@ -126,7 +159,7 @@ services:
   cinebridge-api:
     <<: *servico
     build: { context: ., dockerfile: servicos/api/Dockerfile }
-    image: cinebridge/api:1.0.0
+    image: cinebridge/api:2.0.0
     container_name: cinebridge-api
     env_file: servicos/api/.env
     ports: ["3000:3000"]
@@ -145,6 +178,113 @@ services:
       retries: 5
       start_period: 30s
 
+  # Lê o Prometheus, aplica as regras e ajusta a plataforma: estado desejado pelo RabbitMQ (exchange
+  # governanca.configuracao) e réplicas pela API do Docker (socket montado).
+  cinebridge-governanca:
+    <<: *servico
+    build: { context: ., dockerfile: servicos/governanca/Dockerfile }
+    image: cinebridge/governanca:1.0.0
+    container_name: cinebridge-governanca
+    env_file: servicos/governanca/.env
+    ports: ["3004:3004"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - governanca-dados:/dados
+      # Os dados do Loki e do Jaeger, só para leitura: a regra de volume mede o tamanho deles.
+      - loki-dados:/volumes/logs:ro
+      - jaeger-dados:/volumes/traces:ro
+    depends_on:
+      <<: *dependencias
+      cinebridge-prometheus: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3004/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Observabilidade
+
+  cinebridge-prometheus:
+    <<: *observabilidade
+    image: prom/prometheus:v3.16.0
+    container_name: cinebridge-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports: ["9090:9090"]
+    volumes:
+      - ./observabilidade/prometheus:/etc/prometheus:ro
+      - prometheus-dados:/prometheus
+
+  cinebridge-loki:
+    <<: *observabilidade
+    image: grafana/loki:3.7.11
+    container_name: cinebridge-loki
+    command: -config.file=/etc/loki/loki.yaml
+    ports: ["3100:3100"]
+    volumes:
+      - ./observabilidade/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-dados:/loki
+
+  # Coletor de logs: lê pela API do Docker a saída de cada container marcado e envia ao Loki.
+  cinebridge-alloy:
+    <<: *observabilidade
+    image: grafana/alloy:v1.22.0
+    container_name: cinebridge-alloy
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    ports: ["12345:12345"]
+    volumes:
+      - ./observabilidade/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-dados:/var/lib/alloy/data
+    depends_on:
+      cinebridge-loki: { condition: service_started }
+
+  # Jaeger v2 (o all-in-one v1 do enunciado está sem suporte). Fixado na 2.20: a partir da 2.21 a API HTTP que o
+  # datasource Jaeger do Grafana usa (/api/services, /api/traces) foi removida, ficando só a /api/v3.
+  cinebridge-jaeger:
+    <<: *observabilidade
+    image: jaegertracing/jaeger:2.20.0
+    container_name: cinebridge-jaeger
+    command: ["--config", "/etc/jaeger/jaeger.yaml"]
+    # O volume novo pertence ao root; o Badger precisa escrever nele.
+    user: "0:0"
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+    volumes:
+      - ./observabilidade/jaeger/jaeger.yaml:/etc/jaeger/jaeger.yaml:ro
+      - jaeger-dados:/badger
+
+  cinebridge-grafana:
+    <<: *observabilidade
+    image: grafana/grafana:13.2.7
+    container_name: cinebridge-grafana
+    # 3030 no host: a 3000 é da cinebridge-api desde a AV1.
+    ports: ["3030:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/saude-operacional.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./observabilidade/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observabilidade/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-dados:/var/lib/grafana
+    depends_on:
+      cinebridge-prometheus: { condition: service_started }
+      cinebridge-loki: { condition: service_started }
+      cinebridge-jaeger: { condition: service_started }
+
 networks:
   cinebridge-net:
     name: cinebridge-net
@@ -157,3 +297,9 @@ volumes:
   recomendacoes-dados:
   notificacoes-dados:
   api-arquivos:
+  governanca-dados:
+  prometheus-dados:
+  grafana-dados:
+  loki-dados:
+  jaeger-dados:
+  alloy-dados:

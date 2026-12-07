@@ -1,0 +1,24 @@
+# Perfil de demonstração: as mesmas regras da governança, com janelas de minutos em vez de dezenas de minutos e
+# limites de volume pequenos, para ver as quatro ações acontecerem numa apresentação.
+#   docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d
+# Para voltar aos valores do enunciado, suba só com o docker-compose.yml.
+services:
+  cinebridge-governanca:
+    environment:
+      INTERVALO_CICLO_S: "10"
+      # Regra 1: 1 min acima de 2 s troca a estratégia; volta ao principal depois de 3 min.
+      JANELA_LATENCIA_S: "60"
+      REVERSAO_ESTRATEGIA_S: "180"
+      # Regra 2: decide com 1 min de leituras.
+      CACHE_INTERVALO_S: "60"
+      CACHE_LEITURAS_MINIMAS: "10"
+      # Regra 3: 2 min acima de 70% sobe réplica, 2 min abaixo de 30% remove.
+      JANELA_CPU_S: "120"
+      # Regra 4: limites pequenos para a reação ao volume aparecer logo.
+      LIMITE_LOGS_MB: "20"
+      LIMITE_TRACES_MB: "20"
+      VOLUME_INTERVALO_S: "60"
+      # Na rotação, apaga os logs com mais de 15 min (o padrão é 24 h).
+      RETENCAO_LOGS_H: "0.25"
+      # Projeção do crescimento para os próximos 30 min (o padrão é 24 h, proporcional ao limite de 512 MB).
+      HORIZONTE_CRESCIMENTO_H: "0.5"

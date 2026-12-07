@@ -39,6 +39,14 @@ export interface Adaptadores {
 
 export type CriarOrquestrador = (fabrica: FabricaProjeto, profissionais: AdaptadorProfissional) => OrquestradorEquipe;
 
+/**
+ * Envolve cada execução de uma estratégia, para medir o tempo (métricas e trace). O sistema não sabe o que é
+ * feito com a medida.
+ */
+export type MedirRecomendacao = <T>(estrategia: string, projeto: Projeto, executar: () => Promise<T>) => Promise<T>;
+
+const semMedicao: MedirRecomendacao = (_estrategia, _projeto, executar) => executar();
+
 /** Envolve a estratégia escolhida (com decoradores, por exemplo). O sistema não sabe quais são. */
 export type DecorarEstrategia = (estrategia: RecomendacaoStrategy, projeto: Projeto) => RecomendacaoStrategy;
 
@@ -63,6 +71,7 @@ export class SistemaRecomendacao {
     private readonly decorar: DecorarEstrategia = (estrategia) => estrategia,
     /** Sem ele, as recomendações vão para o armazenamento configurado (o adaptador atual). */
     private readonly arquivoFixo?: Arquivo,
+    private readonly medir: MedirRecomendacao = semMedicao,
   ) {
     this.adaptadorArmazenamento = adaptadores.armazenamento;
     this.adaptadorPagamento = adaptadores.pagamento;
@@ -88,9 +97,16 @@ export class SistemaRecomendacao {
     this.adaptadorProfissional = profissional;
   }
 
-  /** Vale para todos os projetos, menos os que já vieram com estratégia própria. */
-  definirEstrategia(estrategia: RecomendacaoStrategy): void {
+  /**
+   * Vale para todos os projetos, menos os que já vieram com estratégia própria. Sem argumento, cada projeto
+   * volta ao recomendador da sua fábrica. A governança usa as duas formas (AV5).
+   */
+  definirEstrategia(estrategia?: RecomendacaoStrategy): void {
     this.estrategiaAtual = estrategia;
+  }
+
+  get estrategiaGlobal(): RecomendacaoStrategy | undefined {
+    return this.estrategiaAtual;
   }
 
   adicionarObservador(observador: Observador): void {
@@ -116,7 +132,8 @@ export class SistemaRecomendacao {
   }
 
   async executarRecomendacao(projeto: Projeto): Promise<Equipe> {
-    const equipe = await this.orquestrador(projeto).orquestrar(projeto, this.estrategiaPara(projeto));
+    const estrategia = this.estrategiaPara(projeto);
+    const equipe = await this.medir(estrategia.nome, projeto, () => this.orquestrador(projeto).orquestrar(projeto, estrategia));
     projeto.definirEquipe(equipe);
     await this.arquivo().guardar(projeto, equipe);
     this.notificar('recomendacao_gerada', projeto, equipe.membros);
@@ -138,10 +155,10 @@ export class SistemaRecomendacao {
   async substituirMembro(projeto: Projeto, papel: Papel): Promise<MembroEquipe> {
     const equipe = this.equipeDe(projeto);
     const excluir = [...equipe.membros.map((m) => m.profissional.id), ...equipe.substituidos];
-    const rodada = await this.orquestrador(projeto).orquestrar(projeto, this.estrategiaPara(projeto), {
-      papeis: [papel],
-      excluir,
-    });
+    const estrategia = this.estrategiaPara(projeto);
+    const rodada = await this.medir(estrategia.nome, projeto, () =>
+      this.orquestrador(projeto).orquestrar(projeto, estrategia, { papeis: [papel], excluir }),
+    );
 
     const candidato = rodada.membro(papel);
     if (!candidato) throw new SemCandidatoError(papel);

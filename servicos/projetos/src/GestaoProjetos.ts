@@ -10,6 +10,7 @@ import {
   type RegistroProjeto,
   type StatusProjeto,
 } from '@cinebridge/comum';
+import type { MedidasProjetos } from './metricas';
 import type { FiltroProjetos, RepositorioProjetos } from './Repositorio';
 
 export type PublicarEvento = (tipo: string, dados: DadosEventoProjeto) => Promise<unknown>;
@@ -26,6 +27,7 @@ export class GestaoProjetos {
   constructor(
     private readonly repositorio: RepositorioProjetos,
     private readonly publicar: PublicarEvento,
+    private readonly medidas?: MedidasProjetos,
   ) {}
 
   /** Idempotente: registrar de novo o mesmo id atualiza os dados em vez de duplicar o projeto. */
@@ -64,6 +66,7 @@ export class GestaoProjetos {
     if (projeto.status === 'equipe_formada') return projeto;
     this.exigir(projeto, 'em_formacao', 'formar a equipe');
     const salvo = await this.repositorio.salvar({ ...projeto, status: 'equipe_formada', equipe });
+    this.medidas?.equipeFormada(salvo, (Date.now() - Date.parse(projeto.criadoEm)) / 1000);
     return this.anunciar(EVENTOS_PROJETO.atualizado, salvo, 'equipe_formada');
   }
 

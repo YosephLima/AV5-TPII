@@ -21,7 +21,7 @@ import type { EnviarEmail } from './observadores/Email';
 import { ProjetosEmMemoria, type Projetos } from './projetos/Projetos';
 import { OrquestradorPadrao } from './orquestracao/OrquestradorPadrao';
 import { RepositorioProfissionaisMemoria, type RepositorioProfissionais } from './repositorio/RepositorioProfissionais';
-import { SistemaRecomendacao, type Adaptadores } from './SistemaRecomendacao';
+import { SistemaRecomendacao, type Adaptadores, type MedirRecomendacao } from './SistemaRecomendacao';
 
 export interface Dependencias {
   repositorio?: RepositorioProfissionais;
@@ -40,6 +40,8 @@ export interface Dependencias {
   decoradores?: string[];
   nivelCompressao?: number;
   cache?: ArmazemCache;
+  /** Tempo de cada estratégia, para as métricas e os traces (AV5). */
+  medir?: MedirRecomendacao;
 }
 
 /** Um tipo novo é mais uma linha aqui. */
@@ -84,6 +86,7 @@ export function criarSistema(dependencias: Dependencias = {}) {
     dependencias.barramento ?? new BarramentoEmMemoria(),
     politica.paraProjeto,
     dependencias.arquivo,
+    dependencias.medir,
   );
 
   // E-mails e mensagens internas saíram da api na AV4: o serviço de notificações os dispara a partir dos eventos

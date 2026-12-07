@@ -1,0 +1,46 @@
+# Coleta (scraping) do Prometheus. A cada 15 s lê o /metrics de cada serviço, o endpoint do plugin
+# rabbitmq_prometheus e a própria stack de observabilidade.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alertas.yml
+
+scrape_configs:
+  # Os serviços são descobertos pelo DNS do Docker: o nome do serviço resolve para todos os containers com esse
+  # apelido na rede, então as réplicas que a governança cria entram na coleta sozinhas, sem reiniciar nada.
+  - job_name: cinebridge
+    dns_sd_configs:
+      - { names: [cinebridge-api], type: A, port: 3000, refresh_interval: 15s }
+      - { names: [cinebridge-profissionais], type: A, port: 3001, refresh_interval: 15s }
+      - { names: [cinebridge-projetos], type: A, port: 3002, refresh_interval: 15s }
+      - { names: [cinebridge-notificacoes], type: A, port: 3003, refresh_interval: 15s }
+      - { names: [cinebridge-governanca], type: A, port: 3004, refresh_interval: 15s }
+    # O nome DNS consultado vira o rótulo servico da série up (o alvo em si só tem o IP). As métricas dos serviços
+    # já trazem o mesmo rótulo; honor_labels mantém o delas, que tem o mesmo valor.
+    honor_labels: true
+    relabel_configs:
+      - { source_labels: [__meta_dns_name], target_label: servico }
+
+  # Métricas agregadas do broker (conexões, mensagens publicadas e entregues).
+  - job_name: rabbitmq
+    static_configs:
+      - targets: [cinebridge-mq:15692]
+
+  # Métricas por fila (mensagens prontas, não confirmadas e consumidores), no endpoint detalhado do plugin.
+  - job_name: rabbitmq-filas
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics, queue_consumer_count]
+    static_configs:
+      - targets: [cinebridge-mq:15692]
+
+  - job_name: observabilidade
+    static_configs:
+      - targets: [localhost:9090]
+        labels: { componente: prometheus }
+      - targets: [cinebridge-loki:3100]
+        labels: { componente: loki }
+      - targets: [cinebridge-jaeger:8888]
+        labels: { componente: jaeger }

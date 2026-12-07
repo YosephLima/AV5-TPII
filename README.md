@@ -1,15 +1,17 @@
-# cinebridge: plataforma em microsserviços (AV4)
+# cinebridge: plataforma em microsserviços observável e autônoma (AV5)
 
-O produtor descreve um projeto audiovisual (tipo, orçamento, data de entrega e os serviços de que precisa) e a plataforma devolve a equipe recomendada, com um profissional para cada papel técnico e alternativas para cada um. O produtor responde aos convites, troca quem quiser e, com a equipe formada, acompanha o projeto até a finalização. Produtor e profissionais recebem e-mails e mensagens internas a cada passo.
+O produtor descreve um projeto audiovisual (tipo, orçamento, data de entrega e os serviços de que precisa) e a plataforma devolve a equipe recomendada, com um profissional para cada papel técnico e alternativas para cada um. O produtor responde aos convites, troca quem quiser e acompanha o projeto até a finalização, com e-mails e mensagens internas a cada passo.
 
-## O que a AV4 acrescentou
+## O que a AV5 acrescentou
 
-- **Quatro microsserviços em containers:** recomendação (a api), profissionais, projetos e notificações, cada um com o seu banco PostgreSQL.
-- **Comunicação pelo RabbitMQ:** nenhum serviço chama outro por HTTP. A api consulta profissionais e projetos por filas de pedido e resposta, e os eventos (recomendação gerada, convite aceito, projeto finalizado...) chegam ao serviço de notificações por filas de eventos.
-- **Fluxo completo do produtor:** responder convites, substituir um membro e pedir reavaliação, inclusive entre requisições, porque o projeto agora fica guardado no serviço de projetos.
-- **Saúde e resiliência:** `/health` em todos os serviços, verificando banco e broker; os serviços se recuperam sozinhos se o RabbitMQ cair.
+Sobre os quatro microsserviços da AV4 (cada um com o seu PostgreSQL, conversando pelo RabbitMQ):
 
-A arquitetura, os contratos das filas e as decisões em relação ao enunciado estão em [`docs/AV4.md`](docs/AV4.md). O diagrama de implantação está em [`diagramas/diagrama-av4.puml`](diagramas/diagrama-av4.puml).
+- **Os três pilares da observabilidade em todos os serviços:** métricas Prometheus em `/metrics` (HTTP e de domínio), logs JSON com id de correlação e traces OpenTelemetry propagados por HTTP e pelas mensagens do RabbitMQ. Uma recomendação vira um único trace pelos quatro serviços.
+- **Stack de observabilidade no compose:** Prometheus, Grafana, Loki (com o coletor Alloy) e Jaeger, com dados em volumes.
+- **Três painéis no Grafana:** Saúde Operacional, Inteligência de Negócio e Evolução Dinâmica.
+- **Governança autônoma (`cinebridge-governanca`):** lê o Prometheus e, sem intervenção humana, troca a estratégia de recomendação quando ela fica lenta, ajusta o cache pela taxa de acerto, cria e remove réplicas conforme a CPU e reage ao volume de logs e traces, registrando cada ação numa auditoria.
+
+Fundamentos, métricas, regras e decisões de projeto estão em [`docs/AV5.md`](docs/AV5.md); microsserviços e filas, em [`docs/AV4.md`](docs/AV4.md); o diagrama de implantação, em [`diagramas/diagrama-av5.puml`](diagramas/diagrama-av5.puml).
 
 ## Padrões aplicados
 
@@ -17,175 +19,168 @@ A arquitetura, os contratos das filas e as decisões em relação ao enunciado e
 |---|---|---|---|
 | Strategy | AV1 | Algoritmos de recomendação intercambiáveis | `servicos/api/src/estrategias/` |
 | Template Method | AV1 | Etapas fixas da montagem da equipe | `servicos/api/src/orquestracao/` |
-| Observer | AV1, AV4 | Eventos da recomendação; na AV4, os alertas disparados a partir das filas | `servicos/api/src/observadores/`, `servicos/notificacoes/src/` |
+| Observer | AV1, AV4, AV5 | Eventos da recomendação; alertas a partir das filas; métricas de negócio contadas pelos eventos | `servicos/api/src/observadores/`, `servicos/notificacoes/src/`, `servicos/api/src/observabilidade/ObservadorMetricas.ts` |
 | Visitor | AV1 | Validação, compatibilidade e relatório | `servicos/api/src/visitantes/` |
 | Prototype | AV2 | Projetos criados a partir de modelos prontos | `servicos/api/src/prototipos/` |
 | Factory Method e Abstract Factory | AV2 | Cada tipo de projeto cria a sua família de componentes | `servicos/api/src/fabricas/` |
-| Adapter | AV3, AV4 | Provedores externos; na AV4, o serviço de profissionais visto pela fila | `servicos/api/src/adaptadores/` |
+| Adapter | AV3, AV4 | Provedores externos; o serviço de profissionais visto pela fila | `servicos/api/src/adaptadores/` |
 | Composite | AV3 | Projeto como árvore de pacotes e serviços | `servicos/api/src/servicos/` |
-| Decorator | AV3 | Cache, auditoria e compressão em volta da recomendação | `servicos/api/src/decoradores/` |
+| Decorator | AV3, AV5 | Cache, auditoria e compressão em volta da recomendação; rastreamento em volta do transporte de mensagens | `servicos/api/src/decoradores/`, `pacotes/comum/src/observabilidade/TransporteRastreado.ts` |
 
 ## Como executar
 
-Requisitos: **Docker Desktop** no Windows 10 ou superior, ou **Docker Engine com o plugin Compose** no Ubuntu 24.04 ou superior (e derivados). Confira com:
+Requisitos: **Docker Desktop** no Windows 10 ou superior, ou **Docker Engine com o plugin Compose** no Ubuntu 24.04 ou superior (confira com `docker compose version`). Na raiz do repositório:
 
 ```bash
-docker --version
-docker compose version
+docker compose up -d --build     # constrói as imagens e sobe os 15 containers
+docker compose ps                # os serviços ficam healthy em cerca de 1 minuto
 ```
 
-Na raiz do repositório:
-
-```bash
-docker compose up -d --build     # constrói as imagens e sobe os 9 containers em segundo plano
-docker compose ps                # todos devem aparecer como healthy (leva cerca de 1 minuto)
-docker compose logs -f           # acompanha os logs (Ctrl+C para sair)
-```
-
-Na primeira subida, cada serviço aplica as migrations do seu banco, e o de profissionais cadastra os profissionais de demonstração.
+Na primeira subida, cada serviço aplica as migrations do seu banco e o de profissionais cadastra os profissionais de demonstração.
 
 | Endereço | O quê |
 |---|---|
-| http://localhost:3000 | cinebridge-api (ponto de entrada) |
-| http://localhost:3001 | cinebridge-profissionais |
-| http://localhost:3002 | cinebridge-projetos |
-| http://localhost:3003 | cinebridge-notificacoes |
-| http://localhost:15672 | Painel do RabbitMQ (usuário `guest`, senha `guest`): filas, taxas de entrega, mensagens descartadas |
-| localhost:5432 a 5435 | Bancos de profissionais, projetos, recomendações e notificações (usuário e senha `cinebridge`) |
+| http://localhost:3000 | cinebridge-api (ponto de entrada); 3001 a 3003 são profissionais, projetos e notificações |
+| http://localhost:3004/estado | cinebridge-governanca: estado desejado e últimas leituras (`/auditoria` para as ações) |
+| http://localhost:3030 | **Grafana**, com os três painéis (abrem sem login; para o Explore, Sign in com `admin`/`admin`) |
+| http://localhost:9090 | Prometheus: alvos (Status, Targets), consultas e alertas |
+| http://localhost:16686 | Jaeger: traces de cada requisição |
+| http://localhost:15672 | RabbitMQ (`guest`/`guest`): filas, taxas de entrega, mensagens descartadas |
+| localhost:5432 a 5435 | Bancos de profissionais, projetos, recomendações e notificações (`cinebridge`/`cinebridge`) |
 
-Para parar: `docker compose down` (mantém os dados) ou `docker compose down -v` (apaga os bancos e as filas).
+O Loki (3100) não tem interface própria: os logs são vistos no Grafana. Para parar: `docker compose down` (mantém dados, métricas, logs e traces; as réplicas criadas pela governança também saem) ou `docker compose down -v` (apaga tudo).
 
 ### Teste de ponta a ponta
 
-Com a plataforma no ar e o Node.js 24 instalado:
+Com a plataforma no ar e o Node.js 24 instalado, `npm run e2e` (ou `node scripts/e2e.mjs`) percorre o fluxo inteiro (recomendação, convites, projeto finalizado, notificações, filas) e depois confere a observabilidade: o `/metrics` de cada serviço, os alvos do Prometheus, o trace da recomendação no Jaeger, os logs dele no Loki e o estado da governança.
+
+## Observabilidade e governança
+
+### Os painéis
+
+Em http://localhost:3030 (Dashboards, pasta cinebridge):
+
+| Painel | O que mostra |
+|---|---|
+| **Saúde Operacional** (tela inicial) | Latência p50, p90 e p99, erros e requisições por serviço, CPU e memória por container, filas do RabbitMQ e alertas, com cores de limiar |
+| **Inteligência de Negócio** | Recomendações por hora, aceitação de convites, tempo de formação de equipes, projetos por gênero, receita potencial, profissionais por especialidade, entrega de notificações por canal |
+| **Evolução Dinâmica** | Cada ação da governança como marca laranja (o mouse mostra o motivo), ao lado da métrica que ela mudou |
+
+Para achar uma requisição, use o cabeçalho `x-trace-id` da resposta. No Jaeger, cole o id em "Lookup by Trace ID". No Grafana, entre com `admin`/`admin`, abra **Explore**, escolha **Loki**, troque o editor para **Code** e busque `{projeto="cinebridge"} | correlacao="<id>"`; cada linha tem link para o trace.
+
+### Gerando carga
+
+Os painéis só mostram algo com tráfego. O `scripts/carga.mjs` (Node puro, igual no PowerShell e no Ubuntu) tem um cenário por regra e mostra a cada 10 s a estratégia e o cache em vigor:
 
 ```bash
-npm run e2e
+npm run carga -- negocio            # os quatro gêneros, convites aceitos e recusados
+npm run carga -- repetido           # sempre o mesmo pedido (regra 2 reduz a validade do cache)
+npm run carga -- variado            # pedidos sempre diferentes (regra 2 aumenta validade e capacidade)
+npm run carga -- cpu                # muitas consultas de profissionais (regra 3 cria réplicas)
+npm run carga -- lento              # 2,5 s de lentidão simulada no recomendador (regra 1 troca de estratégia)
+npm run carga -- negocio 600 8      # duração em segundos (padrão 300) e pedidos em paralelo (padrão 4)
 ```
 
-Ele confere a saúde dos quatro serviços e percorre o fluxo inteiro: recomendação, recusa e aceite dos convites, projeto registrado e finalizado no serviço de projetos, as notificações de cada etapa e o estado das filas no RabbitMQ. Sem o npm, `node scripts/e2e.mjs` faz o mesmo.
+### Ver a governança agindo
+
+Com os valores padrão as janelas são longas (5 min de latência, 10 min de CPU). Para uma apresentação, o perfil de demonstração encurta só janelas e limites (1 min, 2 min, 20 MB de logs):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.demo.yml up -d --build
+```
+
+| Regra | Como provocar | O que acontece |
+|---|---|---|
+| 1. Estratégia | `npm run carga -- lento` | Com o p90 acima de 2 s na janela, a api passa para `orcamento`; depois do tempo de reversão, volta ao recomendador de cada tipo |
+| 2. Cache | `npm run carga -- repetido` ou `variado` | Acima de 80% de acerto a validade cai pela metade; abaixo de 30%, validade e capacidade dobram |
+| 3. Réplicas | `npm run carga -- cpu` | Aparece `cinebridge-profissionais-replica-1` em `docker ps`, que entra na fila e no Prometheus sozinha e sai com a CPU abaixo de 30% |
+| 4. Volume | qualquer carga longa no perfil de demonstração | Nível de log sobe para `warn`, logs antigos saem do Loki e a amostragem de traces cai |
+
+Cada ação aparece em http://localhost:3004/auditoria, nos logs da governança e no painel Evolução Dinâmica. Para rodar um ciclo na hora: `curl -X POST http://localhost:3004/ciclo`.
 
 ## Endpoints
 
-### cinebridge-api (3000)
-
-| Método | Rota | Descrição |
-|---|---|---|
-| GET | `/health` | Saúde: banco e RabbitMQ |
-| GET | `/profissionais` | Profissionais da fonte configurada (por padrão, o serviço de profissionais) |
-| GET | `/modelos` | Tipos de projeto e modelos disponíveis em cada um |
-| POST | `/recomendacoes` | Cria o projeto, devolve a equipe recomendada e registra o projeto no serviço de projetos |
-| GET | `/recomendacoes/:id` | Situação atual da recomendação de um projeto |
-| POST | `/projetos/:id/convites` | Resposta de um profissional ao convite: `{ "papel": "EDITOR", "aceito": true }`. Uma recusa já escolhe outro profissional |
-| POST | `/projetos/:id/substituicoes` | Troca o profissional de um papel: `{ "papel": "EDITOR" }` |
-| POST | `/projetos/:id/reavaliacao` | Refaz a equipe inteira, opcionalmente com `{ "orcamento": 150000, "prazo": "2027-06-30" }` |
-
-### Outros serviços
-
 | Serviço | Método | Rota | Descrição |
 |---|---|---|---|
-| profissionais (3001) | GET | `/profissionais?papel=EDITOR&localizacao=São Paulo` | Cadastro, com filtros opcionais |
-| profissionais (3001) | GET | `/profissionais/:id` | Um profissional, com competências e avaliações |
-| projetos (3002) | GET | `/projetos?status=equipe_formada&produtor=...` | Projetos, com filtros opcionais |
-| projetos (3002) | GET | `/projetos/:id` | Um projeto, com a situação e a composição final da equipe |
-| projetos (3002) | POST | `/projetos/:id/finalizar` | Encerra a produção: `{ "metricas": { "espectadores": 1500 }, "resultados": "..." }`. Exige equipe formada |
+| api (3000) | GET | `/profissionais`, `/modelos` | Profissionais da fonte configurada; tipos de projeto e seus modelos |
+| api | POST | `/recomendacoes` | Cria o projeto, devolve a equipe recomendada e registra o projeto no serviço de projetos |
+| api | GET | `/recomendacoes/:id` | Situação atual da recomendação |
+| api | POST | `/projetos/:id/convites` | Resposta ao convite: `{ "papel": "EDITOR", "aceito": true }`; uma recusa já escolhe outro profissional |
+| api | POST | `/projetos/:id/substituicoes` | Troca o profissional de um papel: `{ "papel": "EDITOR" }` |
+| api | POST | `/projetos/:id/reavaliacao` | Refaz a equipe, opcionalmente com `{ "orcamento": 150000, "prazo": "2027-06-30" }` |
+| api | GET, POST | `/admin/estado`, `/admin/simulacao` | Estratégia e cache em vigor; lentidão simulada no recomendador: `{ "atrasoMs": 2500 }` (`0` desliga) |
+| profissionais (3001) | GET | `/profissionais?papel=EDITOR&localizacao=São Paulo`, `/profissionais/:id` | Cadastro, com filtros opcionais |
+| projetos (3002) | GET | `/projetos?status=equipe_formada&produtor=...`, `/projetos/:id` | Projetos, com situação e equipe final |
+| projetos | POST | `/projetos/:id/finalizar` | Encerra a produção: `{ "metricas": { "espectadores": 1500 }, "resultados": "..." }` |
 | notificações (3003) | GET | `/notificacoes?projetoId=...&destinatario=...&canal=email` | Alertas já enviados |
+| governança (3004) | GET, POST | `/estado`, `/auditoria?limite=50`, `POST /ciclo` | Estado desejado e leituras; últimas ações com o motivo; um ciclo na hora |
 
-Todos têm `GET /health`.
+Todos têm `GET /health` e `GET /metrics`.
 
-### O que enviar em `POST /recomendacoes`
+Em `POST /recomendacoes`, só `tipo`, `nome` e `produtor` são obrigatórios; o resto vem de um modelo do tipo (`modelo`, padrão `padrao`) e pode ser ajustado: `orcamento`, `prazo`, `localizacao`, `genero`, `duracao`, `detalhes` do tipo, a árvore `servico`, a `estrategia` (`cosseno`, `colaborativa` ou `orcamento`) e os `decoradores` (como `["auditoria", "cache"]`). Um projeto fora das regras do seu tipo recebe `422` com a lista de `motivos`.
 
-Só `tipo`, `nome` e `produtor` são obrigatórios. O resto vem de um modelo pronto do tipo (`modelo`, padrão `padrao`; veja `GET /modelos`) e pode ser ajustado:
+### Um fluxo com curl
 
-- **`orcamento`, `prazo`, `localizacao`, `genero`, `duracao`:** ajustes do projeto.
-- **`detalhes`:** o que é próprio do tipo (tema e entrevistados no documentário, técnica e quadros por segundo na animação, cliente e veiculação na publicidade).
-- **`servico`:** a árvore de serviços do projeto, se você não quiser a do modelo. Um pacote tem `servicos`; um serviço tem `papel`, `custo`, `prazo` e, se quiser, `competencias`.
-- **`estrategia`:** outro algoritmo de recomendação (`cosseno`, `colaborativa` ou `orcamento`).
-- **`decoradores`:** os recursos que o produtor quer só para este projeto, como `["auditoria", "cache"]`.
-
-Se o projeto não atender às regras do seu tipo, a resposta é `422`, com a lista de `motivos`.
-
-### Um fluxo completo com curl
-
-No Linux, ou com `curl.exe` no PowerShell:
+No Linux, ou com `curl.exe` no PowerShell (outros pedidos prontos em `exemplos/`):
 
 ```bash
 curl -X POST http://localhost:3000/recomendacoes -H "content-type: application/json" -d @exemplos/documentario.json
-# guarde o projetoId da resposta e os papéis da equipe
-curl -X POST http://localhost:3000/projetos/<projetoId>/convites -H "content-type: application/json" -d "{\"papel\":\"EDITOR\",\"aceito\":false}"
 curl -X POST http://localhost:3000/projetos/<projetoId>/convites -H "content-type: application/json" -d "{\"papel\":\"EDITOR\",\"aceito\":true}"
-# ... aceite os demais papéis; com todos aceitos, a equipe é formada
-curl http://localhost:3002/projetos/<projetoId>
+# aceite os demais papéis; com todos aceitos, a equipe é formada
 curl -X POST http://localhost:3002/projetos/<projetoId>/finalizar -H "content-type: application/json" -d "{\"resultados\":\"Estreia em festival\"}"
 curl "http://localhost:3003/notificacoes?projetoId=<projetoId>"
 ```
 
-Outros pedidos prontos estão em `exemplos/` (`animacao.json`, `ficcao-pilha.json`, `publicitario-modelo.json`).
-
 ### Com Postman, Insomnia ou Thunder Client
 
-O arquivo `exemplos/cinebridge.postman_collection.json` traz todas as requisições, dos quatro serviços, inclusive o fluxo do produtor e dois exemplos de erro. No Postman, cada recomendação guarda o `projetoId` e o primeiro papel da equipe (`papel`), que as requisições seguintes usam; nas outras ferramentas, preencha essas variáveis à mão.
-
-| Ferramenta | Como importar |
-|---|---|
-| Postman | botão **Import** e escolher o arquivo |
-| Insomnia | **Import** na tela do projeto, opção de arquivo, e escolher o arquivo |
-| Thunder Client (VS Code) | aba **Collections**, menu da aba, **Import** e escolher o arquivo |
+Importe `exemplos/cinebridge.postman_collection.json` (botão **Import** nas três ferramentas). Ela traz todas as requisições, inclusive o fluxo do produtor, a governança, a lentidão simulada, o trace no Jaeger e exemplos de erro. No Postman, cada recomendação guarda `projetoId`, `papel` e `traceId` para as requisições seguintes; nas outras ferramentas, preencha essas variáveis à mão.
 
 ## Configuração
 
-Cada serviço lê o seu `servicos/<serviço>/.env`, e cada banco o seu `servicos/<serviço>/banco.env`. Os nomes de host (`cinebridge-mq`, `profissionais-db`...) são os serviços do compose, resolvidos na rede `cinebridge-net`.
+Cada serviço lê o seu `servicos/<serviço>/.env` e cada banco o seu `banco.env`. Um valor inválido impede o serviço de subir, com uma mensagem dizendo os valores aceitos; depois de mudar um `.env`, rode `docker compose up -d`.
 
 | Variável | Serviços | Uso |
 |---|---|---|
-| `PORT` | todos | Porta HTTP |
-| `DATABASE_URL` | todos | Banco do serviço |
-| `RABBITMQ_URL` | todos | Conexão AMQP, por exemplo `amqp://guest:guest@cinebridge-mq:5672` |
-| `RPC_TEMPO_LIMITE_MS` | api | Quanto esperar a resposta de outro serviço antes de responder 503 (padrão 5000) |
-| `PROFISSIONAIS` | api | `fila` (o serviço de profissionais, padrão com broker), `interno` (memória) ou `linkedin` (simulado) |
-| `ARMAZENAMENTO`, `ARMAZENAMENTO_DIR` | api | Onde guardar o ranking comprimido: `local` (volume `api-arquivos`), `s3` ou `gcs` (simulados) |
-| `PAGAMENTO` | api | `stripe` ou `pagseguro` (simulados) |
-| `DECORADORES`, `NIVEL_COMPRESSAO` | api | Pilha de decoradores, de fora para dentro, e nível do gzip |
-
-Um valor inválido impede o serviço de subir, com uma mensagem dizendo os valores aceitos. Depois de mudar um `.env`, recrie o container: `docker compose up -d`.
+| `PORT`, `DATABASE_URL`, `RABBITMQ_URL` | todos | Porta HTTP, banco do serviço, conexão AMQP |
+| `NIVEL_LOG` | todos | Nível inicial dos logs; a governança pode mudar com o sistema rodando |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `AMOSTRAGEM_TRACES` | todos | Para onde vão os traces (vazio desliga) e a fração rastreada (padrão 1) |
+| `RPC_TEMPO_LIMITE_MS` | api | Espera pela resposta de outro serviço antes do 503 (padrão 5000) |
+| `PROFISSIONAIS` | api | `fila` (padrão), `interno` (memória) ou `linkedin` (simulado) |
+| `ARMAZENAMENTO`, `PAGAMENTO`, `DECORADORES`, `NIVEL_COMPRESSAO` | api | Provedores simulados da AV3 e a pilha de decoradores |
+| `ESTRATEGIA_RAPIDA` | api | Estratégia que a governança pode mandar usar (padrão `orcamento`) |
+| `TAXA_PLATAFORMA` | projetos | Comissão usada na receita potencial (padrão 0,1) |
+| `PROBABILIDADE_FALHA_ENTREGA` | notificações | Fração das entregas que falham de propósito (padrão 0,05) |
+| `LATENCIA_MAXIMA_S`, `JANELA_CPU_S`, `LIMITE_LOGS_MB`... | governança | Limiares e janelas das regras (padrão: 2 s por 5 min, cache entre 30% e 80%, CPU 70% e 30% por 10 min) |
 
 ## Desenvolvimento
 
 Com o Node.js 24 ou superior:
 
 ```bash
-npm install          # instala todos os pacotes do monorepo e gera os clientes do Prisma
-npm test             # testes de todos os pacotes (não precisam de Docker)
+npm install          # instala o monorepo e gera os clientes do Prisma
+npm test             # testes de todos os pacotes (sem Docker)
 npm run typecheck
 ```
 
-Sem `RABBITMQ_URL` e `DATABASE_URL`, a api roda sozinha, como na AV3, com profissionais e projetos em memória:
-
-```bash
-cd servicos/api
-RABBITMQ_URL= DATABASE_URL= PROFISSIONAIS=interno npm start
-```
-
-No PowerShell: `$env:RABBITMQ_URL=''; $env:DATABASE_URL=''; $env:PROFISSIONAIS='interno'; npm start`.
+A api também roda sozinha, em memória: em `servicos/api`, `RABBITMQ_URL= DATABASE_URL= PROFISSIONAIS=interno npm start` (no PowerShell, `$env:RABBITMQ_URL=''; $env:DATABASE_URL=''; $env:PROFISSIONAIS='interno'; npm start`).
 
 ## Compatibilidade
 
-- **Com Docker,** todos os serviços rodam no mesmo ambiente Linux em qualquer sistema. No Windows 10 ou superior, basta o Docker Desktop (com WSL 2).
-- **Sem Docker,** só os testes e a api sozinha, com o Node.js 24 ou superior. Os scripts não usam sintaxe exclusiva de um shell (o e2e é Node puro), o fim de linha é fixado em LF e os caminhos funcionam igual no Windows e no Linux.
-- Testado no Ubuntu. No Windows não foi testado.
+- No Windows, basta o Docker Desktop (com WSL 2); todos os containers rodam no mesmo Linux em qualquer sistema.
+- A governança e o Alloy usam `/var/run/docker.sock`, que o Docker Desktop expõe no mesmo caminho, então o compose é igual nos dois sistemas.
+- A plataforma usa cerca de 2 GB de memória; no Docker Desktop, confira em Settings, Resources.
+- Os scripts são Node puro, o fim de linha é fixado em LF e os caminhos funcionam igual nos dois sistemas.
+- Testado do zero (`docker compose up -d --build` e `npm run e2e`) no Ubuntu e no Windows.
 
 ## Estrutura
 
 ```
-pacotes/comum/              mensageria (RabbitMQ e versão em memória), RPC, eventos, contratos das filas, /health
-servicos/api/               cinebridge-api: o código das AVs 1 a 3, o fluxo do produtor e a ponte com as filas
-servicos/profissionais/     cinebridge-profissionais
-servicos/projetos/          cinebridge-projetos
-servicos/notificacoes/      cinebridge-notificacoes
-  cada serviço: src/, tests/, prisma/ (schema e migrations), Dockerfile, .env, banco.env
-docker-compose.yml          os 9 containers, a rede cinebridge-net e os volumes
-scripts/e2e.mjs             teste de ponta a ponta
-docs/                       decisões de projeto (AV3 e AV4)
-diagramas/                  diagramas de classes (AV2, AV3) e de implantação (AV4)
-exemplos/                   pedidos prontos e coleção do Postman
+pacotes/comum/            mensageria, RPC, eventos, /health e a observabilidade comum (logs, métricas, traces)
+servicos/                 api (código das AVs 1 a 3 e ponte com as filas), profissionais, projetos,
+                          notificacoes, governanca (regras em src/regras/); cada um com src/, tests/, prisma/
+observabilidade/          Prometheus (e alertas), Loki, Alloy, Jaeger, Grafana e os 3 painéis
+docker-compose.yml        os 15 containers, a rede e os volumes (docker-compose.demo.yml: janelas curtas)
+scripts/                  e2e.mjs e carga.mjs
+docs/, diagramas/         decisões de projeto e diagramas das AVs
+exemplos/                 pedidos prontos e coleção do Postman
 ```

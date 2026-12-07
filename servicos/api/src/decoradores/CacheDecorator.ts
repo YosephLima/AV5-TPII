@@ -10,28 +10,55 @@ export interface OpcoesCache {
   capacidade?: number;
   validadeMs?: number;
   agora?: () => number;
+  /** Cada leitura, acerto ou falha, para as métricas. */
+  aoLer?: (acerto: boolean) => void;
+}
+
+export interface ConfiguracaoCache {
+  capacidade: number;
+  validadeMs: number;
 }
 
 /**
  * O conteúdo do cache fica fora do decorador, para sobreviver quando a pilha é montada de novo a cada
- * requisição. Tem limite de tamanho e validade, então não cresce sem fim.
+ * requisição. Tem limite de tamanho e validade, então não cresce sem fim. Os dois limites podem mudar com o
+ * sistema rodando: é o que a governança ajusta conforme a taxa de acerto (AV5).
  */
 export class ArmazemCache {
   private readonly entradas = new Map<string, { valor: Recomendacoes; expiraEm: number }>();
-  private readonly capacidade: number;
-  private readonly validadeMs: number;
+  private capacidade: number;
+  private validadeMs: number;
   private readonly agora: () => number;
+  private readonly aoLer?: (acerto: boolean) => void;
   acertos = 0;
   falhas = 0;
 
-  constructor({ capacidade = 500, validadeMs = 10 * 60_000, agora = Date.now }: OpcoesCache = {}) {
-    this.capacidade = capacidade;
-    this.validadeMs = validadeMs;
+  constructor({ capacidade = 500, validadeMs = 10 * 60_000, agora = Date.now, aoLer }: OpcoesCache = {}) {
+    this.capacidade = validarLimite(capacidade, 'capacidade');
+    this.validadeMs = validarLimite(validadeMs, 'validade');
     this.agora = agora;
+    this.aoLer = aoLer;
   }
 
   get tamanho(): number {
     return this.entradas.size;
+  }
+
+  get configuracao(): ConfiguracaoCache {
+    return { capacidade: this.capacidade, validadeMs: this.validadeMs };
+  }
+
+  /**
+   * Vale para o que for gravado daqui em diante; o que já está guardado mantém a validade com que entrou. Se a
+   * capacidade diminuir, saem as entradas mais antigas.
+   */
+  reconfigurar({ capacidade = this.capacidade, validadeMs = this.validadeMs }: Partial<ConfiguracaoCache>): void {
+    this.capacidade = validarLimite(capacidade, 'capacidade');
+    this.validadeMs = validarLimite(validadeMs, 'validade');
+    for (const chave of this.entradas.keys()) {
+      if (this.entradas.size <= this.capacidade) break;
+      this.entradas.delete(chave);
+    }
   }
 
   ler(chave: string): Recomendacoes | undefined {
@@ -39,9 +66,11 @@ export class ArmazemCache {
     if (!entrada || entrada.expiraEm <= this.agora()) {
       this.entradas.delete(chave);
       this.falhas += 1;
+      this.aoLer?.(false);
       return undefined;
     }
     this.acertos += 1;
+    this.aoLer?.(true);
     return entrada.valor;
   }
 
@@ -55,6 +84,11 @@ export class ArmazemCache {
   limpar(): void {
     this.entradas.clear();
   }
+}
+
+function validarLimite(valor: number, nome: string): number {
+  if (!Number.isFinite(valor) || valor <= 0) throw new RangeError(`A ${nome} do cache precisa ser positiva`);
+  return valor;
 }
 
 /**

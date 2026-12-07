@@ -8,7 +8,7 @@ import {
   type StatusProjeto,
   type Verificacao,
 } from '@cinebridge/comum';
-import Fastify, { type FastifyError, type FastifyServerOptions } from 'fastify';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { GestaoProjetos } from './GestaoProjetos';
 
 const CODIGOS: Record<string, number> = { [PROJETO_NAO_ENCONTRADO]: 404, [TRANSICAO_INVALIDA]: 409 };
@@ -26,8 +26,11 @@ export function construirApp(
   gestao: GestaoProjetos,
   verificacoes: Record<string, Verificacao>,
   opcoes: FastifyServerOptions = {},
+  /** Métricas, traces e /metrics (observabilidade do pacote comum), antes das rotas. */
+  instrumentar?: (app: FastifyInstance) => void,
 ) {
   const app = Fastify(opcoes);
+  instrumentar?.(app);
 
   app.setErrorHandler<FastifyError>((erro, _requisicao, resposta) => {
     const codigo = erro instanceof ErroOperacao ? CODIGOS[erro.codigo] : undefined;

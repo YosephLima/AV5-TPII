@@ -15,6 +15,7 @@ COPY servicos/api/package.json servicos/api/
 COPY servicos/profissionais/package.json servicos/profissionais/
 COPY servicos/projetos/package.json servicos/projetos/
 COPY servicos/notificacoes/package.json servicos/notificacoes/
+COPY servicos/governanca/package.json servicos/governanca/
 # Só as dependências deste serviço e do pacote comum, sem as de desenvolvimento. O motor de migrations do
 # Prisma é baixado aqui, no build, e não na partida do container.
 RUN npm ci --omit=dev --workspace=@cinebridge/projetos --ignore-scripts \
@@ -32,4 +33,4 @@ EXPOSE 3002
 USER node
 
 # Aplica as migrations do banco do serviço e sobe o servidor.
-CMD ["npm", "run", "container"]
+CMD ["npm", "run", "--silent", "container"]
